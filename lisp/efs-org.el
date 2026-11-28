@@ -5,25 +5,38 @@
   (variable-pitch-mode 1)
   (visual-line-mode 1))
 
-(require 'general)
+(defun deadgrep-org ()
+  "Search files in `org-directory'."
+  (interactive)
+  (let ((default-directory "~/org/"))
+    (call-interactively #'deadgrep)))
+
+;; Org is loaded on first use (opening an .org file, `org-agenda',
+;; `org-capture', ...). These commands are autoloaded.
+(efs-leader
+  "a o" '(:ignore t :wk "org")
+  "a o a" '(org-agenda :wk "agenda")
+  "a o c" '(org-capture :wk "capture")
+  "a o r" '(:ignore t :wk "roam")
+  "a o r f" '(org-roam-node-find :wk "node-find")
+  "a o r c" '(org-roam-capture :wk "capture")
+  "a o r d" '(:ignore t :wk "dailies")
+  "a o r d t" '(org-roam-dailies-goto-today :wk "goto today")
+  "a o r d d" '(org-roam-dailies-goto-date :wk "goto date"))
+
 (use-package org
-  :after general
-  :defer nil
   :ensure t
-  :commands (org-capture org-agenda org-roam-capture deadgrep-org) ;; Make available before org is loaded
+  :defer t
   :hook (org-mode . efs--org-mode-setup)
   :config
   (setq org-log-into-drawer t ;; log notes/state changes into the standard "LOGBOOK" drawer
         org-directory "~/org/"
         org-default-notes-file "~/org/notes.org" ;; Default file for templates that does not specify a file
-        ;; Org Projectile
-        org-projectile-file "TODOs.org"
-        org-project-capture-projects-file "~/org/projects/misc-TODOs.org"
-        org-project-capture-per-project-filepath "~/org/projects/TODOs-%s.org" ;; Per-project org-projectile files if org-projectile-projects-directory is nil ;; FIXME: 28-12-22: Cannot get it to work
         ;; Org Roam
         org-roam-directory "~/org/roam/"
         org-roam-dailies-directory "daily/" ;; Relative to org-roam-directory
-        org-roam-db-location "~/.config/emacs-from-scratch/org-roam.db"
+        ;; Keep the existing database (no-littering would move it to var/).
+        org-roam-db-location (expand-file-name "org-roam.db" user-emacs-directory)
         ;; Org Agenda
         org-agenda-files '("~/org/tasks.org"
                            "~/org/notes.org"
@@ -62,53 +75,56 @@
           ;; ;; Sequence for tasks for time-tracking. Add note with time when entering the state (@) and record only time when leaving the state (!)
           ;; (sequence "BACKLOG(b@/!)" "POSTPONED(p@/!)" "WAITING(w@/!)" "DOING(d@/!)" "|" "REVIEW(r@/!)" "DONE(c@/!)")
           ))
-  ;; Define function deadgrep-org
-  (defun deadgrep-org ()
-    "Search files in org-directory"
-    (interactive)
-    (let ((default-directory "~/org/"))
-      (call-interactively #'deadgrep)))
   ;; Define Org (not roam) capture templates
   (setq org-capture-templates
-        '(("t" "TODO" entry
+        `(("t" "TODO" entry
            (file "~/org/projects/TODOs.org")
-           (file "~/.config/emacs-from-scratch/org-templates/todo.org")
+           (file ,(expand-file-name "org-templates/todo.org" user-emacs-directory))
            :empty-lines-before 1
            :unnarrowed nil)
           ("w" "Weibel TODO" entry
            (file "~/org/projects/weibel/TODOs.org")
-           (file "~/.config/emacs-from-scratch/org-templates/weibel-todo.org")
+           (file ,(expand-file-name "org-templates/weibel-todo.org" user-emacs-directory))
            :empty-lines-before 1
-           :unnarrowed nil))))
+           :unnarrowed nil)))
+  ;; Org keybindings for commands that only exist once org is loaded
+  (efs-leader
+   "o S A" '(org-archive-subtree-default :wk "archive subtree")
+   "o S S" '(org-sort :wk "org sort")
+   "o T T" '(org-todo :wk "org todo")
+   "o T t" '(org-show-todo-tree :wk "org todo tree")))
 
 (use-package org-roam-ui
   :ensure t
-  :after org
-  :config
+  :commands (org-roam-ui-open)
+  :init
   (efs-leader
    "a o r u" '(org-roam-ui-open :wk "org-roam-ui-open")))
 
-(unless (version<= emacs-version "28") ;; 11-10-2023: Don't use org-projectile on Emacs 27.1 as it doesn't compile
-  (use-package org-projectile
-    :after org
-    :ensure t
-    :config
-    ;; Add org-projectile files to agenda view
-    ;; Filter the list to only projects that exists
-    (defun org-modern-config/org-projectile-todo-files ()
-      "Fetch a list of org TO DO files for projects that actually exist."
-      (seq-filter #'file-exists-p (org-projectile-todo-files)))
-    (setq org-agenda-files
-          (append org-agenda-files (org-modern-config/org-projectile-todo-files)))
-
-    ;; Override org-projectile-get-project-todo-file to store project-specific TODOs in ~/org/projects/<project>/TODOs.org
-    (defun org-projectile-get-project-todo-file (project-path)
-      (concat "~/org/projects/" (file-name-nondirectory (directory-file-name project-path)) "/TODOs.org"))
-    ))
-
-;; For replacing keywords such as TODOs etc. with svg images
-(use-package svg-tag-mode
+;; Per-project TODO files via org-project-capture (org-projectile provides
+;; the projectile backend): ~/org/projects/<project-name>/TODOs.org
+(use-package org-projectile
+  :after org
   :ensure t
+  :config
+  (defun efs--org-project-todo-filepath (project-root)
+    "TODO file for PROJECT-ROOT, relative to `org-project-capture-projects-directory'."
+    (concat (file-name-nondirectory (directory-file-name project-root)) "/TODOs.org"))
+  (setq org-project-capture-projects-file "~/org/projects/misc-TODOs.org"
+        org-project-capture-projects-directory "~/org/projects/"
+        org-project-capture-per-project-filepath #'efs--org-project-todo-filepath
+        ;; Use projectile's known projects (default backend is project.el).
+        org-project-capture-default-backend
+        (make-instance 'org-project-capture-projectile-backend))
+  (org-project-capture-per-project)
+  ;; Add the TODO files of known projects that exist to the agenda.
+  (dolist (file (org-project-capture-todo-files))
+    (unless (member (expand-file-name file)
+                    (mapcar #'expand-file-name org-agenda-files))
+      (setq org-agenda-files (append org-agenda-files (list file))))))
+
+;; For replacing keywords such as TODOs etc. with svg images (M-x svg-tag-mode)
+(use-package svg-tag-mode
   :defer t)
 
 (use-package org-modern
@@ -117,7 +133,7 @@
   :config
   (setq org-auto-align-tags nil
         org-tags-column 0
-        org-catch-invisible-edits 'show-and-error
+        org-fold-catch-invisible-edits 'show-and-error
         org-special-ctrl-a/e t
         org-insert-heading-respect-content t
         org-export-backends '(ascii html icalendar latex md odt confluence)
@@ -152,22 +168,20 @@
             ("CANCELED" :foreground "#686868" :background "#292b2e" :weight bold)
             ("DONE"     :foreground "#686868" :background "#292b2e" :weight bold)
             ))
-  ;; Enable org-modern globally
-  (global-org-modern-mode)
-  (add-hook 'org-mode-hook 'org-modern-mode)
-  (add-hook 'org-agenda-finalize-hook #'org-modern-agenda))
+  ;; Enable org-modern in all org buffers (also hooks `org-modern-agenda'
+  ;; into `org-agenda-finalize-hook').
+  (global-org-modern-mode))
 
 (use-package org-roam
-  :after org
-  :commands (org-roam-node-find org-roam-dailies-goto-today org-roam-dailies-goto-date)
+  :commands (org-roam-node-find org-roam-capture org-roam-dailies-goto-today org-roam-dailies-goto-date)
   :config
   (org-roam-db-autosync-mode t) ;; Keep org-roam session automatically synchronized
   ;; Define Org-roam capture templates
   (setq org-roam-capture-templates
-        '(
+        `(
           ;; Default template
           ("d" "Default" plain
-           (file "~/.config/emacs-from-scratch/org-roam-templates/default.org")
+           (file ,(expand-file-name "org-roam-templates/default.org" user-emacs-directory))
            :target (file+head "%<%Y%m%d%H%M%S>-${slug}.org"
                               "# -*- mode: org; eval: (setq-local org-download-image-dir \"images\" org-download-heading-lvl nil) -*-
 #+title: ${title}
@@ -175,7 +189,7 @@
            :unnarrowed t)
           ;; Ølbrygning template
           ("o" "Ølbrygning" plain
-           (file "~/.config/emacs-from-scratch/org-roam-templates/ølbrygning.org")
+           (file ,(expand-file-name "org-roam-templates/ølbrygning.org" user-emacs-directory))
            :target (file+head "%<%Y%m%d%H%M%S>-${slug}.org"
                               "# -*- mode: org; eval: (setq-local org-download-image-dir \"images\" org-download-heading-lvl nil) -*-
 #+title: ${title}
@@ -186,7 +200,7 @@
            :unnarrowed t)
           ;; Weibel template
           ("w" "Weibel" plain
-           (file "~/.config/emacs-from-scratch/org-roam-templates/weibel.org")
+           (file ,(expand-file-name "org-roam-templates/weibel.org" user-emacs-directory))
            :target (file+head "%<%Y%m%d%H%M%S>-${slug}.org"
                               "# -*- mode: org; eval: (setq-local org-download-image-dir \"images\" org-download-heading-lvl nil) -*-
 #+title: ${title}
@@ -203,23 +217,6 @@
 (use-package org-download
   :after org
   )
-
-;; Org keybindings - defined after org loads to ensure efs-leader exists
-(with-eval-after-load 'org
-  (efs-leader
-   "a o" '(:ignore t :wk "org")
-   "a o r" '(:ignore t :wk "roam")
-   "a o r f" '(org-roam-node-find :wk "node-find")
-   "a o r c" '(org-roam-capture :wk "capture")
-   "a o r d" '(:ignore t :wk "dailies")
-   "a o r d t" '(org-roam-dailies-goto-today :wk "goto today")
-   "a o r d d" '(org-roam-dailies-goto-date :wk "goto date")
-   "o S A" '(org-archive-subtree-default :wk "archive subtree")
-   "o S S" '(org-sort :wk "org sort")
-   "o T T" '(org-todo :wk "org todo")
-   "o T t" '(org-show-todo-tree :wk "org todo tree")
-   "a o a" '(org-agenda :wk "agenda")
-   "a o c" '(org-capture :wk "capture")))
 
 (provide 'efs-org)
 ;;; efs-org.el ends here

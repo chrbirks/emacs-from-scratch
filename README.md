@@ -29,6 +29,8 @@ The configuration includes the following packages:
 - [Apheleia](https://github.com/radian-software/apheleia): Asynchronous on-demand code reformatting.
 - [compile-multi](https://github.com/mohkale/compile-multi): Per-project picker for `M-x compile` targets, declared in each project's `.dir-locals.el`.
 - [envrc](https://github.com/purcell/envrc): Per-buffer environment loaded from `direnv` (`.envrc`).
+- [all-the-icons](https://github.com/domtronn/all-the-icons.el): Icons in the minibuffer (`all-the-icons-completion`) and Treemacs (`treemacs-all-the-icons`); corfu popups use [nerd-icons-corfu](https://github.com/LuigiPiucco/nerd-icons-corfu).
+- [no-littering](https://github.com/emacscollective/no-littering): Keeps state files in `var/` and `etc/`; backups and auto-saves also go to `var/`.
 
 ## Workflow
 
@@ -59,7 +61,6 @@ Evil's undo system is set to `'undo-redo` (Emacs 28+ built-in). Vundo provides t
 | Key       | Action                                          |
 | --------- | ----------------------------------------------- |
 | `SPC p c` | `compile-multi` — pick a target to run.         |
-| `SPC p P` | `projectile-commander` (moved from `SPC p c`).  |
 
 Targets are declared per-project in `.dir-locals.el`. Example for a typical FPGA project:
 
@@ -122,10 +123,10 @@ Start Emacs with this configuration by running `emacs --with-profile my-config` 
 ```
 .
 ├── init.el                # Slim entry point — load-path + (require 'efs-*) chain
-├── early-init.el          # Early initialization settings
+├── early-init.el          # GC threshold, frame parameters, native-comp (JIT + var/eln-cache/)
 ├── custom.el              # Emacs customization variables
 ├── lisp/
-│   ├── efs-bootstrap.el   # Elpaca + use-package + diminish/delight
+│   ├── efs-bootstrap.el   # Elpaca + use-package + no-littering/savehist + diminish
 │   ├── efs-evil.el        # general/leader, evil + companions, vundo
 │   ├── efs-ui.el          # globals, GC (gcmh), encodings, fonts, theme, modeline
 │   ├── efs-completion.el  # vertico/orderless/marginalia/embark/consult/corfu/cape/helpful
@@ -134,12 +135,14 @@ Start Emacs with this configuration by running `emacs --with-profile my-config` 
 │   ├── efs-projects.el    # projectile, rg, compile-multi, envrc
 │   ├── efs-lsp.el         # lsp-mode + family, flycheck
 │   ├── efs-org.el         # org, org-roam, org-modern, org-projectile, org-download
-│   ├── efs-treesit.el     # tree-sitter grammars, treesit-fold, treesit-auto
+│   ├── efs-treesit.el     # tree-sitter grammars, major-mode remaps, treesit-fold
 │   ├── efs-hdl.el         # verilog-mode, vhdl-mode, vhdl-ts-mode, apheleia, compile regexes
-│   └── efs-misc.el        # tramp, persp-mode, ws-butler, hl-todo, yasnippet, etc.
+│   ├── efs-misc.el        # yasnippet, tramp, persp-mode, ws-butler, hl-todo, claude-code-ide, etc.
+│   └── external/          # systemrdl-mode.el (autoloaded for .rdl)
 ├── elpaca/                # Package manager cache and builds
 ├── snippets/              # Yasnippet templates (especially Verilog)
 ├── org-roam-templates/    # Org-roam capture templates
 ├── org-templates/         # Standard org capture templates
-└── var/                   # Variable data (bookmarks, recent files)
+├── var/                   # no-littering data: history, recentf, backups, auto-saves, eln-cache
+└── etc/                   # no-littering config files (transient levels/values, ...)
 ```

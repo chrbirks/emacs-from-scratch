@@ -5,51 +5,23 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 (use-package magit
   :ensure t
-  :custom
-  (magit-display-buffer-function #'magit-display-buffer-same-window-except-diff-v1)
-  :config
-  ;; Simple display buffer function for magit
-  (defun efs--display-buffer-full-window (buffer alist)
-    "Display BUFFER in a full window. ALIST is the display-buffer's ALIST."
-    (let ((window (display-buffer-use-some-window buffer alist)))
-      (when window
-        (delete-other-windows window)
-        window)))
-  (defun efs--magit-status ()
-    "Version of magit-status that opens in full frame and restores previous window config on quit."
-    (interactive)
-    ;; Save window configuration using unified system
-    (unless (bound-and-true-p winner-mode)
-      (winner-mode 1))
-    ;; Only save if not already saved
-    (unless (efs--has-window-config-p 'magit-status)
-      (efs--save-window-config 'magit-status))
-    ;; Tell magit-status buffer to open in full frame
-    (let ((display-buffer-alist
-           '(("^magit: "
-              (efs--display-buffer-full-window)
-              ))))
-      (magit-status)))
-  (defun efs--restore-magit-windows (orig-fun &rest args)
-    "Restore window configuration to before magit-status was opened. Only restore if buffer is magit-status-mode."
-    (interactive)
-    (if (and (efs--has-window-config-p 'magit-status)
-             (string-equal "magit-status-mode" (symbol-name major-mode)))
-        (efs--restore-window-config 'magit-status t) ;; Restore and delete
-      (apply orig-fun args)))
-  (advice-add 'magit-mode-quit-window :around #'efs--restore-magit-windows)
-
-  (defun efs--magit-status-active-p ()
-    "Check if a magit-status buffer is currently visible in any window."
-    (seq-some (lambda (window)
-                (with-current-buffer (window-buffer window)
-                  (derived-mode-p 'magit-status-mode)))
-              (window-list)))
-
-  ;; Set global key bindings
+  :defer t
+  :preface
+  (defun efs--magit-display-buffer (buffer)
+    "Show magit-status buffers in the full frame, others like
+`magit-display-buffer-same-window-except-diff-v1'."
+    (if (eq (buffer-local-value 'major-mode buffer) 'magit-status-mode)
+        (magit-display-buffer-fullframe-status-v1 buffer)
+      (magit-display-buffer-same-window-except-diff-v1 buffer)))
+  :init
   (efs-leader
-   "g s" '(efs--magit-status :wk "magit status")
-   ))
+   "g s" '(magit-status :wk "magit status"))
+  :custom
+  (magit-display-buffer-function #'efs--magit-display-buffer)
+  ;; `q' restores the window configuration from before the buffer was shown
+  ;; (saved by `magit-save-window-configuration' in
+  ;; `magit-pre-display-buffer-hook').
+  (magit-bury-buffer-function #'magit-restore-window-configuration))
 
 (use-package git-gutter
   :ensure t
@@ -64,10 +36,11 @@
   (setq git-gutter:deleted-sign " ")  ;; One colored space (multiple characters would be ok)
   ;; (setq git-gutter:lighter " GG")     ;; Set git-gutter name in the modeline
 
-  ;; Face definition for horizontal ruler
+  ;; Face definition for horizontal ruler. The rule glyphs themselves are
+  ;; drawn in the default background colour (see
+  ;; `efs--create-horizontal-bar-overlay'), so only the strike-through shows.
   (defface efs--horizontal-rule
-    '((default :inherit 'org-hide)
-      (((background light)) :strike-through "gray70")
+    '((((background light)) :strike-through "gray70")
       (t :strike-through "gray30"))
     "Face used for horizontal ruler.")
 
@@ -111,7 +84,9 @@ LINE-COUNT is the number of lines being hidden."
            (window-width (window-width))
            (bar-string (concat " " (make-string (- window-width 2) ?─) " \n")))
       (overlay-put overlay 'display bar-string)
-      (overlay-put overlay 'face 'efs--horizontal-rule)
+      (overlay-put overlay 'face
+                   `((:foreground ,(face-background 'default nil t))
+                     efs--horizontal-rule))
       (overlay-put overlay 'evaporate t)
       overlay))
 
@@ -195,8 +170,10 @@ LINE-COUNT is the number of lines being hidden."
     )
   ) ;; End of use-package git-gutter
 
-;; Highlight version control differences in gutter
-(use-package diff-hl)
+;; Highlight version control differences in gutter (non-Git backends).
+;; Enabled per buffer by `efs--set-vc-visualize' below.
+(use-package diff-hl
+  :defer t)
 
 (defun efs--set-vc-visualize ()
   "Choose either git-gutter-mode or diff-hl-mode based on VC backend."

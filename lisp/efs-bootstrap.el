@@ -1,4 +1,4 @@
-;;; efs-bootstrap.el --- Elpaca bootstrap, use-package, diminish, delight -*- lexical-binding: t; -*-
+;;; efs-bootstrap.el --- Elpaca bootstrap, use-package, no-littering, diminish -*- lexical-binding: t; -*-
 
 ;; Package management
 ;; elpaca
@@ -41,12 +41,6 @@
 (add-hook 'after-init-hook #'elpaca-process-queues)
 (elpaca `(,@elpaca-order))
 
-;; ;; Override built-in compat (Emacs 30 ships 30.x; some packages require >= 31)
-;; ;; Remove from package--builtin-versions so elpaca installs the ELPA version (31.x).
-;; (setq package--builtin-versions
-;;       (assq-delete-all 'compat package--builtin-versions))
-;; (elpaca compat)
-
 ;; Install use-package support
 (elpaca elpaca-use-package
   ;; Enable use-package :ensure support for Elpaca.
@@ -54,14 +48,18 @@
   ;; Assume :elpaca t unless otherwise specified.
   (setq use-package-always-ensure t))
 
-;; Hack for transient requiring seq >= 2.24
-;(defun +elpaca-unload-seq (e) "Unload seq before continuing the elpaca build, then continue to build the recipe E."
-;  (and (featurep 'seq) (unload-feature 'seq t))
-;  (elpaca--continue-build e))
-;(elpaca `(seq :build ,(append (butlast (if (file-exists-p (expand-file-name "seq" elpaca-builds-directory))
-;                                          elpaca--pre-built-steps
-;                                        elpaca-build-steps))
-;                             (list '+elpaca-unload-seq 'elpaca--activate-package))))
+;; no-littering must load before every package whose file locations it
+;; redirects (savehist, transient, yasnippet, recentf, ...). Those packages
+;; read their files when they load, so it is declared in the very first queue.
+;; (`use-package' with Elpaca's :ensure support only works after the
+;; `elpaca-wait' below, hence the plain `elpaca' form.)
+(elpaca no-littering
+  (require 'no-littering)
+  ;; Backups (*~) and auto-save files go to var/ instead of next to the file.
+  (no-littering-theme-backups)
+  ;; Enabled here, after `savehist-file' points into var/, so the history
+  ;; that is loaded is the same file that is saved.
+  (savehist-mode 1))
 
 ;; Block until current queue processed.
 (elpaca-wait)
@@ -83,9 +81,6 @@
   (diminish 'hs-minor-mode)
   (diminish 'vhdl-hs-minor-mode)
 )
-
-(use-package delight
-  :defer t)
 
 (use-package emacs
   :ensure nil

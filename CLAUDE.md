@@ -11,7 +11,8 @@ This is a sophisticated Emacs configuration built from scratch, optimized for ha
 ### Package Management
 - **Elpaca v0.12**: Modern package manager replacing package.el
 - **use-package**: Declarative package configuration with `:ensure t` by default
-- **Performance optimizations**: GC tuning, native compilation cache setup
+- **Performance optimizations**: GC tuning (gcmh), JIT native compilation with the cache in `var/eln-cache/` (`early-init.el`), most packages loaded on first use
+- **no-littering**: loaded first (`lisp/efs-bootstrap.el`) so state files go to `var/`/`etc/`
 
 ### Core Framework
 - **Evil mode**: Vim-style modal editing with extensive collection integrations
@@ -52,9 +53,10 @@ SPC 1-9 - Window selection
 
 ### Verilog/SystemVerilog
 - **verilog-mode**: Native mode with extensive customization
-- **svlangserver**: LSP server with Verilator/Verible integration
+- **verible-verilog-ls**: LSP server (registered manually in `lisp/efs-hdl.el`); verilog-ts-mode + verilog-ext when the `systemverilog` grammar is installed
 - **Custom linting**: Verilator-based syntax checking
 - **Completion**: Cape-powered completion with custom setup
+- **Formatting**: explicit only via `SPC = =` (apheleia: `verible-verilog-format`, `vhdl_lang --format`), never on save
 
 ### VHDL
 - **vhdl-mode**: Native mode with GHDL compiler support
@@ -62,7 +64,7 @@ SPC 1-9 - Window selection
 - **Flycheck integration**: GHDL-based error checking
 
 ### Python
-- **lsp-pyright**: Type checking and completion support
+- **lsp-pyright**: Type checking and completion support (hooked on `python-base-mode`, so it runs in `python-ts-mode`)
 
 ## Common Development Tasks
 
@@ -97,8 +99,9 @@ SPC 1-9 - Window selection
 ## Configuration Files
 
 ### Main Files
-- **init.el**: Main configuration file (~3000+ lines)
-- **early-init.el**: Early initialization settings
+- **init.el**: Slim entry point that requires the `lisp/efs-*.el` modules in order
+- **lisp/efs-*.el**: Topical modules (bootstrap, evil, ui, completion, window, vc, projects, lsp, org, treesit, hdl, misc)
+- **early-init.el**: GC threshold, frame parameters, native compilation settings
 - **custom.el**: Emacs customization settings
 
 ### Directory Structure
@@ -110,10 +113,10 @@ SPC 1-9 - Window selection
 
 ## Custom Functions
 
-Key custom functions defined in init.el:
+Key custom functions defined in the `lisp/efs-*.el` modules:
 - `efs--toggle-maximize-buffer`: Window maximization with state management
-- `efs--magit-status`: Full-frame magit with window restoration
-- `efs--cape-capf-setup-verilog`: Verilog completion configuration
+- `efs--magit-display-buffer`: Full-frame magit-status (`q` restores the previous windows)
+- `efs-format-buffer`: Explicit formatting (apheleia, falling back to LSP)
 - `efs--org-mode-setup`: Org mode initialization
 - `efs--set-vc-visualize`: Automatic VC backend selection
 

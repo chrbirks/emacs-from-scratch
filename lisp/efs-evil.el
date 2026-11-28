@@ -1,10 +1,51 @@
 ;;; efs-evil.el --- Evil + general/leader + companion evil packages -*- lexical-binding: t; -*-
 
+;; Evil is declared first and general second (both :demand t), followed by
+;; `elpaca-wait' below.
+(use-package evil
+  :demand t
+  :init
+  (setq evil-want-integration t) ; set to t before loading evil-collections
+  (setq evil-want-keybinding nil) ; Set to nil before loading evil-collections
+  (setq evil-want-C-u-scroll t)
+  (setq evil-want-C-i-jump t)
+  (setq evil-want-fine-undo nil)
+  :config
+  (evil-mode 1)
+  (evil-set-undo-system 'undo-redo) ;; Emacs 28+ built-in linear undo with redo; vundo provides the tree visualizer
+  (define-key evil-insert-state-map (kbd "C-g") 'evil-normal-state)
+  (define-key evil-insert-state-map (kbd "C-h") 'evil-delete-backward-char-and-join)
+
+  ;; Overwrite evil-delete-char to not add char to kill ring
+  (defun efs--evil-delete-char (count &optional kill)
+    "Delete the next COUNT chars.
+If KILL is non-nil, also add the text to the kill ring.
+COUNT defaults to 1, and KILL defaults to nil."
+    (interactive "p\nP")
+    (let ((beg (point))
+          (end (min (point-max) (+ (point) count))))
+      (delete-region beg end)))
+  (evil-define-key 'normal 'global "x" 'efs--evil-delete-char) ;; Map "x" to efs--evil-delete-char
+
+  ;; Set cursor color based on evil state
+  (setq evil-normal-state-cursor '(box "DarkGoldenrod2")
+        evil-insert-state-cursor '((bar . 2) "chartreuse3")
+        evil-visual-state-cursor '((hbar . 2) "gray")
+        evil-iedit-state-cursor '(box "firebrick1"))
+
+  ;; Use visual line motions even outside of visual-line-mode buffers
+  (evil-global-set-key 'motion "j" 'evil-next-visual-line)
+  (evil-global-set-key 'motion "k" 'evil-previous-visual-line)
+
+  (evil-set-initial-state 'messages-buffer-mode 'normal)
+  ;; Modes that should not use evil. vterm, eww, pdf-view and profiler are
+  ;; handled by evil-collection, which overrides any initial state set here.
+  (evil-set-initial-state 'eshell-mode 'emacs))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Leader-key and key-map config
 (use-package general
   :demand t
-  :after evil
   :config
   (general-evil-setup)
   (general-create-definer efs-leader
@@ -14,7 +55,6 @@
                           :states '(normal visual motion emacs))
   ;; Global keybindings
   (efs-leader
-   ;:keymaps 'clojure-mode-map
    "SPC" 'execute-extended-command
    "'" '(vterm-toggle :wk "vterm toggle")
 
@@ -76,64 +116,23 @@
    "x r t" '(string-rectangle :wk "string-rectangle")
    "x r k" '(kill-rectangle :wk "kill-rectangle")
 
-   ;; "f d e" '(lambda () (interactive) (find-file (expand-file-name "~/.emacs.d/Emacs.org")))
  )
   )
 
+;; Block until evil and general are active, so `efs-leader' exists before
+;; any other module (or any later package :config) uses it.
 (elpaca-wait)
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-(use-package evil
-  :ensure t
-  :init
-  (setq evil-want-integration t) ; set to t before loading evil-collections
-  (setq evil-want-keybinding nil) ; Set to nil before loading evil-collections
-  (setq evil-want-C-u-scroll t)
-  (setq evil-want-C-i-jump t)
-  (setq evil-want-fine-undo nil)
-  :config
-  (evil-mode 1)
-  (evil-set-undo-system 'undo-redo) ;; Emacs 28+ built-in linear undo with redo; vundo provides the tree visualizer
-  (define-key evil-insert-state-map (kbd "C-g") 'evil-normal-state)
-  (define-key evil-insert-state-map (kbd "C-h") 'evil-delete-backward-char-and-join)
-
-  ;; Overwrite evil-delete-char to not add char to kill ring
-  (defun efs--evil-delete-char (count &optional kill)
-    "Delete the next COUNT chars.
-If KILL is non-nil, also add the text to the kill ring.
-COUNT defaults to 1, and KILL defaults to nil."
-    (interactive "p\nP")
-    (let ((beg (point))
-          (end (min (point-max) (+ (point) count))))
-      (delete-region beg end)))
-  (evil-define-key 'normal 'global "x" 'efs--evil-delete-char) ;; Map "x" to efs--evil-delete-char
-
-  ;; Set cursor color based on evil state
-  (setq evil-normal-state-cursor '(box "DarkGoldenrod2")
-        evil-insert-state-cursor '((bar . 2) "chartreuse3")
-        evil-visual-state-cursor '((hbar . 2) "gray")
-        evil-iedit-state-cursor '(box "firebrick1"))
-
-  ;; Use visual line motions even outside of visual-line-mode buffers
-  (evil-global-set-key 'motion "j" 'evil-next-visual-line)
-  (evil-global-set-key 'motion "k" 'evil-previous-visual-line)
-
-  (evil-set-initial-state 'messages-buffer-mode 'normal)
-  (evil-set-initial-state 'dashboard-mode 'normal)
-  (mapc (lambda (mode)
-          (evil-set-initial-state mode 'emacs))
-        ; Defined modes that should not use evil
-        '(eww-mode
-          profiler-report-mode
-          elfeed-mode
-          pdf-view-mode
-          eshell-mode
-          vterm-mode)))
 
 (with-eval-after-load 'evil
   (with-eval-after-load 'elpaca-ui   (evil-make-intercept-map elpaca-ui-mode-map))
   (with-eval-after-load 'elpaca-info (evil-make-intercept-map elpaca-info-mode-map)))
+
+;; avy backs the evil-avy-* jump commands bound below.
+(use-package avy
+  :defer t
+  :init
+  ;; Use actual words instead of sequences of letters as jump targets.
+  (setq avy-style 'words))
 
 (use-package evil-collection
   :after evil
@@ -142,8 +141,6 @@ COUNT defaults to 1, and KILL defaults to nil."
   (evil-collection-init) ;; Register evil binding for all modes at once instead of calling individual *-setup functions
   ;; NOTE: `evil-want-keybinding' must stay nil (set in `evil :init'); do NOT
   ;; set it to t here - evil-collection replaces the default per-mode bindings.
-  ;; Set Avy to use actual words instead of sequences of letters (requires Avy 0.5.0)
-  (setq avy-style 'words)
   (efs-leader
    "j j" '(evil-avy-goto-char-timer :wk "jump to char")
    "j l" '(evil-avy-goto-line :wk "jump to line")
@@ -179,10 +176,11 @@ COUNT defaults to 1, and KILL defaults to nil."
 (use-package vundo
   :ensure t
   :commands (vundo)
-  :config
-  (setq vundo-glyph-alist vundo-unicode-symbols)
+  :init
   (efs-leader
-    "a u" '(vundo :wk "vundo")))
+    "a u" '(vundo :wk "vundo"))
+  :config
+  (setq vundo-glyph-alist vundo-unicode-symbols))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
