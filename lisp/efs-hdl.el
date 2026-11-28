@@ -43,13 +43,15 @@
 
   ;; Set up verible-verilog-ls LSP server. Serves both verilog-mode and
   ;; verilog-ts-mode (the latter is registered further down in this file).
-  (require 'lsp-mode)
-  (add-to-list 'lsp-language-id-configuration '(verilog-mode    . "verilog"))
-  (add-to-list 'lsp-language-id-configuration '(verilog-ts-mode . "verilog"))
-  (lsp-register-client
-   (make-lsp-client :new-connection (lsp-stdio-connection "verible-verilog-ls")
-                    :major-modes '(verilog-mode verilog-ts-mode)
-                    :server-id 'verible-ls))
+  ;; Deferred until lsp-mode loads: verilog-mode is built in and can load while
+  ;; Elpaca is still installing lsp-mode, where a plain `require' would fail.
+  (with-eval-after-load 'lsp-mode
+    (add-to-list 'lsp-language-id-configuration '(verilog-mode    . "verilog"))
+    (add-to-list 'lsp-language-id-configuration '(verilog-ts-mode . "verilog"))
+    (lsp-register-client
+     (make-lsp-client :new-connection (lsp-stdio-connection "verible-verilog-ls")
+                      :major-modes '(verilog-mode verilog-ts-mode)
+                      :server-id 'verible-ls)))
 
   ;; lsp-mode's :hook in efs-lsp.el already declares (verilog-mode . lsp-deferred);
   ;; do not also add (add-hook 'verilog-mode-hook 'lsp) here - that would start
