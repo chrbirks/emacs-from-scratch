@@ -1,4 +1,4 @@
-;;; efs-misc.el --- Yasnippet, no-littering, tramp, persp-mode, ws-butler, hl-todo, etc. -*- lexical-binding: t; -*-
+;;; efs-misc.el --- Yasnippet, tramp, persp-mode, ws-butler, hl-todo, etc. -*- lexical-binding: t; -*-
 
 ;; Helper functions for snippets templates
 ;; Format:          \sum_{}^{}
@@ -10,31 +10,29 @@
 
 ;; Snippets settings
 (use-package yasnippet
+  :diminish yas-minor-mode
+  :hook (prog-mode . yas-minor-mode)
   :init
-  ; Add custom snippets dir
-  (setq yas-snippet-dirs '("~/.config/emacs-from-scratch/snippets" "~/etc/spacemacs.d/private/snippets/" "~/etc/spacemacs.d/layers/+completion/auto-completion/local/snippets" yasnippet-snippets-dir))
+  ;; Custom snippet dirs. Set after no-littering has loaded (efs-bootstrap.el),
+  ;; which would otherwise replace this list.
+  (setq yas-snippet-dirs
+        (list (expand-file-name "snippets" user-emacs-directory)
+              "~/etc/spacemacs.d/private/snippets/"
+              "~/etc/spacemacs.d/layers/+completion/auto-completion/local/snippets"
+              'yasnippet-snippets-dir))
+  :config
+  (yas-reload-all))
+
+;; Its autoloads add `yasnippet-snippets-dir' once yasnippet loads.
+(use-package yasnippet-snippets
   :defer t)
 
-(use-package yasnippet-snippets
-  :defer t
-  :after yasnippet)
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(use-package no-littering
-  :ensure t
-  :defer nil)
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-;; Remote access via TRAMP
-(require 'tramp)
+;; Remote access via TRAMP (loaded on first remote file access)
 (setq tramp-default-method "sshx"
-      ;; tramp-default-user-alist '(("\\`su\\(do\\)?\\'" nil "root"))
-      ;; tramp-default-user "chrbirks"
-      ;; tramp-default-host "192.168.1.7"
       ;; use the settings in ~/.ssh/config instead of Tramp's
-      tramp-use-ssh-controlmaster-options nil
+      tramp-use-connection-share nil
       ;; don't generate backups for remote files opened as root (security hazzard)
       backup-enable-predicate
       (lambda (name)
@@ -51,19 +49,19 @@
 (use-package indent-guide
   :diminish indent-guide-mode
   :commands (indent-guide-mode)
-  :config
-  (setq indent-guide-char "▒")
+  :init
   (efs-leader
-   "t i" '(indent-guide-mode :wk "indent-guide-mode")))
+   "t i" '(indent-guide-mode :wk "indent-guide-mode"))
+  :config
+  (setq indent-guide-char "▒"))
 
 (use-package rainbow-delimiters
   :defer t
   :hook (prog-mode . rainbow-delimiters-mode))
 
+;; Interactive alignment: M-x ialign
 (use-package ialign
-  :ensure t
-  :after pcre2el
-  :defer t)
+  :commands (ialign))
 
 ;; Highlight words like todo, fixme, note, etc.
 (use-package hl-todo
@@ -96,21 +94,52 @@
 ;; Run: "whitespace-toggle-options" "?" "r" to visualize trailing whitespaces
 (use-package ws-butler
   :diminish ws-butler-mode
-  :hook ((vhdl-mode verilog-mode) . ws-butler-mode)
-  :config
-  ;; Set to only trim whitespaces from modified lines
-  (setq ws-butler-trim-predicate
-        (lambda (beg end)
-          (buffer-modified-p))))
+  ;; ws-butler only trims whitespace on lines that were modified.
+  :hook ((vhdl-mode verilog-mode) . ws-butler-mode))
 
 ;; NOTE: Buffers are shared between all perspectives when using persp-mode
+
+(defun efs--magit-status-active-p ()
+  "Non-nil if a magit-status buffer is visible in any window.
+Works whether or not magit is loaded."
+  (seq-some (lambda (window)
+              (with-current-buffer (window-buffer window)
+                (derived-mode-p 'magit-status-mode)))
+            (window-list)))
+
+(defvar efs--persp-saved-this-session nil
+  "Non-nil once `efs--save-persp-state' has saved in this session.")
+
+(defun efs--save-persp-state ()
+  "Save all perspectives to `persp-auto-save-fname'.
+Only the first save of a session rotates the backup files, so the
+backups hold the layouts of previous sessions rather than of the
+last few 10-minute intervals."
+  (interactive)
+  (unless (efs--magit-status-active-p)
+    (let ((inhibit-message t) ;; Suppress printing save-message to minibuffer
+          (persp-auto-save-num-of-backups
+           (if efs--persp-saved-this-session 0 persp-auto-save-num-of-backups)))
+      (persp-save-state-to-file persp-auto-save-fname)
+      (setq efs--persp-saved-this-session t))))
+
 (use-package persp-mode
   :ensure t
   :custom-face
   ;; Set face for persp-mode modeline for when open buffer is not in current perspective
   (persp-face-lighter-buffer-not-in-persp ((t (:background "gold" :foreground "#00F" :weight bold))))
   :init
-  (persp-mode)
+  (setq persp-auto-resume-time -1 ;; No autoload buffers
+        persp-set-last-persp-for-new-frames nil
+        persp-reset-windows-on-nil-window-conf t
+        persp-autokill-buffer-on-remove t
+        persp-add-buffer-on-after-change-major-mode t
+        persp-sort 'created
+        persp-show-modestring t
+        persp-auto-save-opt 2
+        persp-auto-save-num-of-backups 5
+        persp-auto-save-persps-to-their-file-before-kill 'persp-file
+        persp-kill-foreign-buffer-behaviour 'kill)
   :config
   ;; persp-mode >= 8d8aae0 defers lighter updates by 1s; the *persp-temp-frame*
   ;; used by persp-save-state-to-file is deleted before the timer fires, which
@@ -131,24 +160,10 @@
     "Kill current perspective"
     (interactive)
     (persp-kill (efs--current-layout-name)))
-  (defun efs--save-persp-state ()
-    (interactive)
-    (unless (efs--magit-status-active-p)
-      (let ((inhibit-message t)) ;; Suppress printing save-message to minibuffer
-        (persp-save-state-to-file persp-auto-save-fname))))
-  (run-with-timer 0 (* 10 60) 'efs--save-persp-state) ;; Save perspective every 10 minutes
-  (setq persp-auto-resume-time -1 ;; No autoload buffers
-        ;; persp-save-dir ""
-        persp-set-last-persp-for-new-frames nil
-        persp-reset-windows-on-nil-window-conf t
-        persp-autokill-buffer-on-remove t
-        persp-add-buffer-on-after-change-major-mode t
-        persp-sort 'created
-        persp-show-modestring t
-        persp-auto-save-opt 2
-        persp-auto-save-num-of-backups 5
-        persp-auto-save-persps-to-their-file-before-kill 'persp-file
-        persp-kill-foreign-buffer-behaviour 'kill)
+  (persp-mode 1)
+  ;; Save perspectives every 10 minutes. The first save is after 10 minutes,
+  ;; not at startup, so the empty new session never overwrites the last one.
+  (run-with-timer (* 10 60) (* 10 60) #'efs--save-persp-state)
   (with-eval-after-load "vterm"
     (persp-def-auto-persp "vterm"
                           :parameters '((dont-save-to-file . t))
@@ -159,7 +174,6 @@
                           :hooks '(after-switch-to-buffer-functions)
                           :switch 'window))
   (efs-leader
-   ;; "l n" '(persp-add-new :wk "new persp")
    "l l" '(persp-switch :wk "switch persp")
    "l s" '(persp-save-state-to-file :wk "save all to file")
    "l S" '(persp-save-to-file-by-names :wk "save persp to file")
@@ -168,43 +182,18 @@
    )
   )
 
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-;(use-package casual-bookmarks
-;  :ensure (:host github :repo "kickingvegas/casual-bookmarks")
-;  :bind (:map bookmark-bmenu-mode-map
-;              ("C-o" . casual-bookmarks-tmenu)
-;              ("S" . casual-bookmarks-sortby-tmenu)
-;              ("J" . bookmark-jump))
-;  :after (bookmark))
-
-;(use-package casual-calc
-;  :ensure (:host github :repo "kickingvegas/casual-calc")
-;  :bind (:map
-;         calc-mode-map
-;         ("C-o" . casual-calc-tmenu)
-;         :map
-;         calc-alg-map
-;         ("C-o" . casual-calc-tmenu))
-;  :after (calc))
-
-;; Use copilot for Emacs
-;(use-package copilot
-;  :ensure (:host github :repo "copilot-emacs/copilot.el")
-;  )
-
 (use-package todo-explorer
   :ensure (:host nil :repo "https://github.com/chrbirks/emacs-todo-explorer" :branch "main")
   :bind ("C-c t" . todo-explorer))
 
-;; (add-to-list 'load-path "/home/cbs/github/emacs-todo-explorer")
-;; (require 'todo-explorer)
-;; (global-set-key (kbd "C-c t") #'todo-explorer)
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (use-package claude-code-ide
-  :ensure (:host github :repo "manzaltu/claude-code-ide.el"))
+  :ensure (:host github :repo "manzaltu/claude-code-ide.el")
+  :commands (claude-code-ide-menu)
+  :init
+  (efs-leader
+   "a c" '(claude-code-ide-menu :wk "claude code")))
 
 (provide 'efs-misc)
 ;;; efs-misc.el ends here

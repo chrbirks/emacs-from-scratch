@@ -1,37 +1,6 @@
 ;;; efs-window.el --- Maximized mode, which-key, recent/grep, winum, vterm, symbol-overlay, transient, treemacs -*- lexical-binding: t; -*-
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; Maximized Window Mode
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-;; Define minor-mode to indicate when window is maximized
-(define-minor-mode efs-maximized-mode
-  "Minor mode to indicate when window is maximized.
-When active, disables window split functions to prevent changes to window configuration."
-  :init-value nil
-  :lighter nil
-  (if efs-maximized-mode
-      ;; Enable mode: disable split functions
-      (progn
-        (advice-add 'split-window-below :before-while #'efs--check-not-maximized)
-        (advice-add 'split-window-right :before-while #'efs--check-not-maximized)
-        (advice-add 'split-root-window-below :before-while #'efs--check-not-maximized)
-        (advice-add 'split-root-window-right :before-while #'efs--check-not-maximized))
-    ;; Disable mode: re-enable split functions
-    (progn
-      (advice-remove 'split-window-below #'efs--check-not-maximized)
-      (advice-remove 'split-window-right #'efs--check-not-maximized)
-      (advice-remove 'split-root-window-below #'efs--check-not-maximized)
-      (advice-remove 'split-root-window-right #'efs--check-not-maximized))))
-
-(defun efs--check-not-maximized (&rest _args)
-  "Return nil if efs-maximized-mode is active, preventing the advised function from running."
-  (when efs-maximized-mode
-    (message "Window splits disabled while in maximized mode")
-    nil)
-  (not efs-maximized-mode))
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Unified Window Management System
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -40,17 +9,21 @@ When active, disables window split functions to prevent changes to window config
   "Unified hash table for storing window configurations.
 Keys are (perspective . identifier) pairs.")
 
+(defun efs--window-config-key (key)
+  "Hash key for KEY in the current perspective (nil before persp-mode loads)."
+  (cons (bound-and-true-p persp-last-persp-name) key))
+
 ;; Core window management functions
 (defun efs--save-window-config (key)
   "Save current window configuration with KEY identifier for current perspective."
-  (puthash (cons persp-last-persp-name key)
+  (puthash (efs--window-config-key key)
            (current-window-configuration)
            efs--window-configs))
 
 (defun efs--restore-window-config (key &optional delete-after)
   "Restore window configuration for KEY identifier in current perspective.
 If DELETE-AFTER is non-nil, remove the configuration after restoring."
-  (let* ((full-key (cons persp-last-persp-name key))
+  (let* ((full-key (efs--window-config-key key))
          (config (gethash full-key efs--window-configs)))
     (when config
       (set-window-configuration config)
@@ -60,7 +33,28 @@ If DELETE-AFTER is non-nil, remove the configuration after restoring."
 
 (defun efs--has-window-config-p (key)
   "Check if window configuration exists for KEY in current perspective."
-  (gethash (cons persp-last-persp-name key) efs--window-configs))
+  (gethash (efs--window-config-key key) efs--window-configs))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Maximized window state
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; A perspective is "maximized" while it has a saved 'maximize window
+;; configuration. The spaceline indicator (efs-ui.el) and the split guard
+;; below both read that single state.
+
+(defun efs--maximized-p ()
+  "Non-nil if the current perspective has a maximized window."
+  (efs--has-window-config-p 'maximize))
+
+(defun efs--check-not-maximized (&rest _args)
+  "Return nil (blocking the advised split) while the window is maximized."
+  (if (efs--maximized-p)
+      (progn (message "Window splits disabled while in maximized mode") nil)
+    t))
+
+(dolist (fn '(split-window-below split-window-right
+              split-root-window-below split-root-window-right))
+  (advice-add fn :before-while #'efs--check-not-maximized))
 
 (defun efs--maximize-window (&optional key)
   "Maximize current window, saving configuration with optional KEY."
@@ -77,17 +71,15 @@ Plays nice with special buffers like treemacs."
   (interactive)
   (unless (bound-and-true-p winner-mode)
     (winner-mode 1))
-  (if (efs--has-window-config-p 'maximize)
+  (if (efs--maximized-p)
       ;; If in maximized state, restore
       (progn
         (efs--restore-window-config 'maximize t)
-        (efs-maximized-mode -1)  ; Disable maximized mode
         (message "Window restored"))
     ;; If not in maximized state, maximize
-    (progn
-      (efs--maximize-window 'maximize)
-      (efs-maximized-mode 1)   ; Enable maximized mode
-      (message "Window maximized"))))
+    (efs--maximize-window 'maximize)
+    (message "Window maximized"))
+  (force-mode-line-update t))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -111,7 +103,6 @@ Plays nice with special buffers like treemacs."
 
 (use-package recentf
   :ensure nil ;; recentf is a native package
-  :delight (recentf-mode)
   :init
   (defun efs--recentf-save-list ()
     (interactive)
@@ -120,11 +111,15 @@ Plays nice with special buffers like treemacs."
   (run-with-timer 0 (* 5 60) 'efs--recentf-save-list) ;; Save recent files every 5 minutes
   :config
   (setq recentf-save-file (expand-file-name "var/recentf-save.el" user-emacs-directory)
-        ;; recentf-auto-cleanup 'never
         recentf-max-menu-items 25
         recentf-max-saved-items 25)
-  (add-to-list 'recentf-exclude ".*/\\.config/emacs-from-scratch/var/persp-mode/.*")
-  (add-to-list 'recentf-exclude ".*/\\.config/emacs-from-scratch/var/treemacs/persist\\.org$")
+  ;; Exclude persp-mode state and the treemacs persist file (matched in both
+  ;; absolute and abbreviated "~/" form).
+  (dolist (file '("var/persp-mode/" "var/treemacs/persist.org"))
+    (let ((abs (expand-file-name file user-emacs-directory)))
+      (add-to-list 'recentf-exclude
+                   (concat (regexp-opt (list abs (abbreviate-file-name abs)))
+                           (if (string-suffix-p "/" file) "" "\\'")))))
   ;; Don't show the message in the bottom of the screen
   (advice-add #'recentf-cleanup :after #'(lambda (&rest _ignored)
                                            (message nil)))
@@ -167,9 +162,8 @@ Plays nice with special buffers like treemacs."
   :custom
   (vterm-kill-buffer-on-exit t)
   (vterm-max-scrollback 10000)
-  (vterm-tramp-shells '(("ssh" "/bin/bash")))
-  :init
-  (which-key-add-key-based-replacements "C-c t" "term")
+  ;; sshx is TRAMP's default method in this config (efs-misc.el)
+  (vterm-tramp-shells '(("ssh" "/bin/bash") ("sshx" "/bin/bash")))
   :config
   ;; Add find-file-other-window to accepted commands
   (add-to-list 'vterm-eval-cmds
@@ -240,7 +234,9 @@ Plays nice with special buffers like treemacs."
     )
   (transient-define-prefix efs--symbol-overlay-transient ()
     "Symbol overlay transient state"
-    ;; :transient-suffix 'transient--do-stay ;; Do not quit transient state automatically
+    ;; Any key that is not a suffix below (e.g. evil's h/j/k/l) runs its
+    ;; normal command and quits the transient.
+    :transient-non-suffix 'transient--do-leave
     ["Symbol overlay transient state"
      :class transient-columns
      ["Symbol navigation"
@@ -258,13 +254,7 @@ Plays nice with special buffers like treemacs."
       ("r" symbol-overlay-query-replace :transient t :description "query-replace")
       ("R" symbol-overlay-rename :transient t :description "rename")
       ("s" symbol-overlay-isearch-literally :transient t :description "isearch")
-      ("q" transient-quit-all :description "quit")
-      ;; Quit transient when using evil navigation keys (hidden from transient display)
-      ;; FIXME: Does not override evil keys as expected
-      ("h" transient-quit-all :transient nil :if-nil t)
-      ("j" transient-quit-all :transient nil :if-nil t)
-      ("k" transient-quit-all :transient nil :if-nil t)
-      ("l" transient-quit-all :transient nil :if-nil t)]
+      ("q" transient-quit-all :description "quit")]
      ])
 
   ;; Override symbol-overlay-map that will normally interfer with evil keys
@@ -281,7 +271,8 @@ Plays nice with special buffers like treemacs."
   )
 
 (use-package transient
-  ;; :ensure t ;; magit/claude-code-ide need >= 0.13; the version bundled with Emacs 30.2 is too old
+  ;; Installed from ELPA via `use-package-always-ensure' (newer than the
+  ;; built-in copy, which magit/claude-code-ide outgrew on Emacs 30). Keep it so.
   :config
   ;; ;; NOTE: Example how to set up transient:
   ;; (transient-define-suffix pmx-show-prefix ()
@@ -423,9 +414,12 @@ Plays nice with special buffers like treemacs."
 
 (use-package treemacs
   :ensure t
+  :defer t
+  :init
+  (efs-leader
+   "0" '(treemacs-select-window :wk "treemacs window")
+   "f t" '(treemacs :wk "treemacs"))
   :config
-  (setq treemacs-git-mode 'simple)
-  (setq treemacs-hide-gitignored-files-mode nil)
   (treemacs-fringe-indicator-mode 'only-when-focused)
   ;; Conditional git mode setup
   ;;  - If both are found: enables 'deferred' git mode (more advanced git integration)
@@ -435,34 +429,28 @@ Plays nice with special buffers like treemacs."
     (`(t . t)
      (treemacs-git-mode 'deferred))
     (`(t . _)
-     (treemacs-git-mode 'simple)))
-  ;; Keybindings
-  (efs-leader
-   "0" '(treemacs-select-window :wk "treemacs window")
-   "f t" '(treemacs :wk "treemacs")
-   )
-  )
+     (treemacs-git-mode 'simple))))
 
-(defun efs--treemacs-purge-png-icons ()
-  "Drop PNG file and directory icons from treemacs' \"all-the-icons\" theme.
+(defun efs--treemacs-purge-png-icons (theme-name)
+  "Drop PNG file and directory icons from the treemacs theme THEME-NAME.
 
 `treemacs-create-theme' ends by calling `treemacs--propagate-new-icons', which
 copies icons between every registered theme for extensions they do not define
 themselves.  `lsp-treemacs' registers Eclipse, Netbeans and Idea with
 `:extends \"Default\"', so the ~490 22x22 PNG images of the PNG-based Default
-theme are pulled into those themes and from there pushed into the
-all-the-icons theme.  The result is a theme that is mostly font glyphs but
-renders ~90 extensions - and, more visibly, the special directory names
-handled by `treemacs-icon-for-dir' (src, test, docs, bin, build, git, ...) -
-as oversized images.
+theme are pulled into those themes and from there pushed into the font-glyph
+theme.  The result is a theme that is mostly font glyphs but renders many
+extensions - and, more visibly, the special directory names handled by
+`treemacs-icon-for-dir' (src, test, docs, bin, build, git, ...) - as
+oversized images.
 
 Only string keys are purged.  Symbol keys are left alone: they carry the
 theme's own folder and root glyphs plus the LSP symbol-kind icons that
 `lsp-treemacs' needs for its symbol and error trees.
 
-Extensions left without an icon fall back to the theme's own octicon, so every
-node ends up the same size."
-  (let ((theme (treemacs--find-theme "all-the-icons")))
+Extensions left without an icon fall back to the theme's own fallback glyph,
+so every node ends up the same size.  Returns the number of icons removed."
+  (let ((theme (treemacs--find-theme theme-name)))
     (when theme
       (let ((icons (treemacs-theme->gui-icons theme))
             (stale nil))
@@ -475,9 +463,9 @@ node ends up the same size."
           (remhash key icons))
         ;; Re-select the icon set so open treemacs buffers pick up the change.
         (when (and stale
-                   (string= "all-the-icons"
+                   (string= theme-name
                             (treemacs-theme->name (treemacs-current-theme))))
-          (treemacs-load-theme "all-the-icons"))
+          (treemacs-load-theme theme-name))
         (length stale)))))
 
 (use-package treemacs-all-the-icons
@@ -498,11 +486,11 @@ node ends up the same size."
   ;;   (treemacs-load-all-the-icons-with-workaround-font "Hermit")
   ;; note that it overrides `treemacs-indentation' and
   ;; `treemacs-indentation-string'.
-  (efs--treemacs-purge-png-icons)
+  (efs--treemacs-purge-png-icons "all-the-icons")
   ;; `lsp-treemacs' registers its themes lazily, so re-run the purge once its
   ;; Eclipse/Netbeans/Idea themes have leaked their images in.
   (with-eval-after-load 'lsp-treemacs-themes
-    (efs--treemacs-purge-png-icons)))
+    (efs--treemacs-purge-png-icons "all-the-icons")))
 
 (use-package treemacs-projectile
   :ensure t

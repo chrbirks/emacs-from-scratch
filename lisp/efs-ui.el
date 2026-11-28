@@ -1,8 +1,6 @@
 ;;; efs-ui.el --- Globals, GC, encodings, fonts, scrolling, theme, modeline -*- lexical-binding: t; -*-
 
 (setq
- ;; Don't blink cursor
- blink-cursor-mode nil
  ;; No need to remind me what a scratch buffer is.
  initial-scratch-message nil
  ;; Never ding at me, ever.
@@ -13,8 +11,9 @@
  mark-even-if-inactive nil
  ;; Disable mouse acceleration
  mouse-wheel-progressive-speed nil
- tab-width 2
  )
+;; Don't blink cursor
+(blink-cursor-mode -1)
 
 (set-charset-priority 'unicode)
 (setq locale-coding-system 'utf-8)
@@ -24,28 +23,14 @@
 (prefer-coding-system 'utf-8)
 (setq default-process-coding-system '(utf-8-unix . utf-8-unix))
 
-;; Fix eln-cache path to work with native comp. Compiler otherwise stores output files in Chemacs config folder
-(when (> emacs-major-version 28)
-  (add-to-list 'native-comp-eln-load-path (expand-file-name "eln-cache/" user-emacs-directory)))
-
-;; Set `gc-cons-threshold' to a high value during startup,
-;; and restore it to a more reasonable post-startup default. gcmh (below)
-;; takes over from there with adaptive idle/active GC.
-(setq gc-cons-threshold most-positive-fixnum)
-(add-hook 'emacs-startup-hook
-          (lambda ()
-            (setq gc-cons-threshold (* 16 1024 1024))))
-
-;; Adaptive GC: low threshold during interaction, high while idle.
+;; `gc-cons-threshold' is raised to its maximum in early-init.el for startup.
+;; gcmh takes over once init is done: low threshold while idle-collecting,
+;; high threshold during interaction.
 (use-package gcmh
-  :ensure t
   :diminish gcmh-mode
-  :init (gcmh-mode 1)
-  :config
+  :hook (elpaca-after-init . gcmh-mode)
+  :init
   (setq gcmh-high-cons-threshold (* 128 1024 1024)))
-
-;; Prevent warning buffer from stealing focus on every new warning
-(setq warning-minimum-level :warning)
 
 (setq-default
    debug-on-error nil
@@ -62,20 +47,17 @@
    ;; Enable indentation+completion using the TAB key. `completion-at-point' is often bound to M-TAB.
    tab-always-indent 'complete
    ;; Never insert tabs
-   indent-tabs-mode nil)
+   indent-tabs-mode nil
+   tab-width 2)
 
-;; Set row/column window size at startup
-(if (window-system) (set-frame-size (selected-frame) 140 60))
 
 (setq custom-file (expand-file-name "custom.el" user-emacs-directory))
 (add-hook 'elpaca-after-init-hook (lambda () (load custom-file 'noerror)))
 
 (setq inhibit-startup-message t)
 
-(scroll-bar-mode -1) ; Disable visible scrollbar
-(tool-bar-mode -1)   ; Disable the toolbar
+;; Menu/tool/scroll bars and the initial frame size are set in early-init.el.
 (tooltip-mode -1)    ; Disable tooltips
-(menu-bar-mode -1)   ; Disable the menu bar
 (column-number-mode)
 (global-display-line-numbers-mode t)
 (fringe-mode nil)    ; When nil or default use 8 pixel fringe
@@ -120,12 +102,13 @@
 (use-package spacemacs-theme
   :defer t
   :init
-  (load-theme 'spacemacs-dark t)
-  :config
+  ;; The theme's faces are computed from these when the theme is loaded, so
+  ;; they must be set before `load-theme'.
   ;; Do not use a different background color for comments.
   (setq spacemacs-theme-comment-bg nil)
   ;; Comments should appear in italics.
-  (setq spacemacs-theme-comment-italic t))
+  (setq spacemacs-theme-comment-italic t)
+  (load-theme 'spacemacs-dark t))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Spaceline config
@@ -134,16 +117,19 @@
   :config
   (require 'spaceline-config)
 
+  ;; Used when the modeline is compiled below / at render time.
+  (setq spaceline-highlight-face-func 'spaceline-highlight-face-evil-state) ; Color according to evil state
+  (setq powerline-default-separator 'arrow)
+  (setq spaceline-workspace-numbers-unicode t) ; Get unicode numbers when using window-numbering-mode
+  (setq spaceline-window-numbers-unicode t) ; Get unicode numbers when using eyebrowse-mode
+
   ;; Define custom spaceline segment for maximized window indicator
   (spaceline-define-segment efs-maximized-indicator
     "Show maximized indicator when window is maximized"
-    (when (and (boundp 'efs-maximized-mode) efs-maximized-mode)
+    (when (and (fboundp 'efs--maximized-p) (efs--maximized-p))
       (propertize " Maximized " 'face '(:foreground "yellow" :weight bold))))
 
-  ;; First load the standard spacemacs theme
-  (spaceline-spacemacs-theme)
-
-  ;; Manually compile a modeline that includes the custom segment
+  ;; Compile the modeline once: the spacemacs layout plus the custom segment.
   (spaceline-compile
     ;; Modeline ID
     'main
@@ -169,14 +155,7 @@
       (global :when active)
       hud))
 
-  ;; Force the modeline to use our compiled version
-  (setq-default mode-line-format '("%e" (:eval (spaceline-ml-main))))
-
-  (setq spaceline-highlight-face-func 'spaceline-highlight-face-evil-state) ; Color according to evil state
-  (setq powerline-default-separator 'arrow)
-  (setq spaceline-workspace-numbers-unicode t) ; Get unicode numbers when using window-numbering-mode
-  (setq spaceline-window-numbers-unicode t) ; Get unicode numbers when using eyebrowse-mode
-)
+  (setq-default mode-line-format '("%e" (:eval (spaceline-ml-main)))))
 
 (provide 'efs-ui)
 ;;; efs-ui.el ends here

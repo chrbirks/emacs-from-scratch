@@ -1,19 +1,13 @@
 ;;; efs-hdl.el --- HDL: Verilog, VHDL, vhdl-ts, TCL helpers -*- lexical-binding: t; -*-
 
-;; Any .do .qsf .qpf and .sdc file should be in tcl-mode
+;; ModelSim .do scripts, Quartus project files and low-power format files
+;; are TCL. (.sdc/.qsf/.xdc get the fpga package's modes, .tcl is built in.)
 (add-to-list 'auto-mode-alist '("\\.do\\'"  . tcl-mode))
-(add-to-list 'auto-mode-alist '("\\.sdc\\'" . tcl-mode))
 (add-to-list 'auto-mode-alist '("\\.qpf\\'" . tcl-mode))
-(add-to-list 'auto-mode-alist '("\\.qsf\\'" . tcl-mode))
-;; Vivado constraints, low-power format, and generic TCL
-(add-to-list 'auto-mode-alist '("\\.xdc\\'" . tcl-mode))
 (add-to-list 'auto-mode-alist '("\\.upf\\'" . tcl-mode))
-(add-to-list 'auto-mode-alist '("\\.tcl\\'" . tcl-mode))
 ;; Verilog filelist formats - plain text, conf-unix-mode is closest fit
 (add-to-list 'auto-mode-alist '("\\.f\\'"   . conf-unix-mode))
 (add-to-list 'auto-mode-alist '("\\.scr\\'" . conf-unix-mode))
-;; SystemVerilog Assertions
-(add-to-list 'auto-mode-alist '("\\.sva\\'" . verilog-mode))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Verilog settings
@@ -21,25 +15,8 @@
   :ensure nil ;; verilog-mode is a native package
   :defer t
   :custom
-  ;; LSP setup for verilog-mode
-  ;; Disable use of hdl_checker first
+  ;; Disable hdl_checker; verible-verilog-ls is registered below.
   (lsp-clients-verilog-executable nil)
-  ;; ;; Configure svlangserver globally (Requires Verilator and Verible).
-  ;; ;; Can also be configured on a project basis in a .dir-locals.el
-  ;; (lsp-clients-svlangserver-launchConfiguration "verilator -sv --lint-only -Wall -Wno-fatal --assert --cdc")
-  ;; (lsp-clients-svlangserver-formatCommand "~/etc/verible/bin/verible-verilog-format")
-  ;; (lsp-clients-svlangserver-includeIndexing '["does-not-exist.sv"])
-  ;; (lsp-clients-svlangserver-excludeIndexing '["bbs/simulation/**/*.{v,vh,sv,svh}"
-  ;;                                             "bbs/work*/**/*.{v,vh,sv,svh}"
-  ;;                                             "bbs/design/afu/stratix10/pac_lc/axi_protocol_afu/**/*"
-  ;;                                             "bbs/design/afu/stratix10/pac_lc/dummy_afu/**/*"
-  ;;                                             "bbs/design/afu/stratix10/pac_lc/eth_afu/**/*"
-  ;;                                             "bbs/design/afu/stratix10/pac_lc/hello_afu/**/*"
-  ;;                                             "bbs/design/afu/stratix10/pac_lc/hello_afu_interrupt/**/*"
-  ;;                                             "bbs/design/afu/stratix10/pac_lc/nlb_afu/**/*"
-  ;;                                             "bbs/**/ip/**/*.{v,vh,sv,svh}"])
-  ;; '(lsp-clients-svlangserver-workspace-additional-dirs '["/mnt/storage/projects/intel/ofs-platform-afu-bbb/"])
-  ;; (lsp-clients-svlangserver-lintOnUnsaved t)
   :config
   (setq verilog-auto-delete-trailing-whitespace t
         verilog-highlight-grouping-keywords nil
@@ -63,20 +40,6 @@
    ;; Include paths for project-specific headers (customize as needed)
    ;; flycheck-verilator-include-path '("./include" "../common/include")
    flycheck-verilog-verilator-executable "verilator_bin")
-
-  ;; Any files that end in .v, .dv, .pv or .sv should be in verilog mode
-  (add-to-list 'auto-mode-alist '("\\.[dsp]?va?h\\'" . verilog-mode))
-  ;; Set up svls LSP server
-  ;; (require 'lsp)
-  ;; (lsp-register-client
-  ;;  (make-lsp-client :new-connection (lsp-stdio-connection '("svls"))
-  ;;                   :major-modes '(verilog-mode)
-  ;;                   :priority -1
-  ;;                   ))
-  ;; :hook (verilog-mode . (lambda()
-  ;;                         (lsp)
-  ;;                         (flycheck-mode t)
-  ;;                         (add-to-list 'lsp-language-id-configuration '(verilog-mode . "verilog"))))
 
   ;; Set up verible-verilog-ls LSP server. Serves both verilog-mode and
   ;; verilog-ts-mode (the latter is registered further down in this file).
@@ -116,12 +79,16 @@
 
 (use-package verilog-ts-mode
   :ensure t
+  :defer t
   :init
-  ;; Only auto-route .v/.sv/.vh/.svh through verilog-ts-mode when the
-  ;; systemverilog grammar is installed. Otherwise the existing
-  ;; verilog-mode auto-mode-alist entries win and tree-sitter is skipped.
-  (when (efs--systemverilog-grammar-available-p)
-    (add-to-list 'auto-mode-alist '("\\.s?v\\(?:h\\)?\\'" . verilog-ts-mode))))
+  ;; .v .sv .dv .pv, headers (.vh .svh ...) and assertions (.sva) go to
+  ;; verilog-ts-mode when the systemverilog grammar is installed, otherwise
+  ;; to plain verilog-mode.
+  (add-to-list 'auto-mode-alist
+               (cons "\\.[dsp]?va?h?\\'"
+                     (if (efs--systemverilog-grammar-available-p)
+                         'verilog-ts-mode
+                       'verilog-mode))))
 
 (defun efs--maybe-enable-verilog-ext ()
   "Enable `verilog-ext-mode' only if its tree-sitter dep is present."
@@ -137,10 +104,11 @@
   ;; Pick which verilog-ext features to enable. `lsp' is omitted because
   ;; we already register `verible-verilog-ls' manually above. `time-stamp'
   ;; is omitted because verilog-mode's built-in `verilog-modify-date-on-saving'
-  ;; already handles header timestamps and the two conflict.
+  ;; already handles header timestamps and the two conflict. `formatter' is
+  ;; omitted because the apheleia entry for verible is defined below.
   (setq verilog-ext-feature-list
         '(font-lock xref capf hierarchy navigation template
-          formatter compilation imenu which-func hideshow
+          compilation imenu which-func hideshow
           ports flycheck beautify))
   :config
   ;; verilog-ext-mode-setup also touches tree-sitter; only run when ready.
@@ -172,8 +140,14 @@
 (use-package vhdl-mode
   :ensure nil ;; vhdl-mode is a native package
   :defer t
-  :hook (vhdl-mode . lsp-deferred)
-  :config
+  :hook
+  ((vhdl-mode . lsp-deferred)
+   ;; Consider underscores as part of word in vhdl-mode
+   (vhdl-mode . (lambda ()
+                  (modify-syntax-entry ?_ "w"))))
+  :init
+  ;; Set before vhdl-mode loads: several of these (e.g. `vhdl-standard')
+  ;; are used to build keyword/template tables when the library is loaded.
   (setq vhdl-array-index-record-field-in-sensitivity-list t
         vhdl-compiler "GHDL"
         vhdl-default-library "work"
@@ -192,26 +166,12 @@
         flycheck-ghdl-ieee-library "synopsys" ;;"standard"
         flycheck-ghdl-language-standard "08"
         ;; flycheck-ghdl-workdir "~/projects/vhdl"  ; Set project-specific work directory if needed
-        )
-  :hook
-  ;; Consider underscores as part of word in vhdl-mode
-  (vhdl-mode . (lambda ()
-                 (modify-syntax-entry ?_ "w"))))
+        ))
 
-  ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-  ;; Setup for VHDL language server
-
-  ;; Set path to Rust VHDL-LS
-  ;; (setq lsp-vhdl-server-path (file-truename "~/github/rust_hdl/target/debug/vhdl_ls")) ;; Only necessary if not in PATH
-  (custom-set-variables
-   '(lsp-vhdl-server 'vhdl-ls))
-  ;; (setenv "VHDL_LS_CONFIG" (file-truename "~/github/dev_env/example_code/vhdl/vhdl_ls.toml"))
-
-  ;; ;; Set path to hdl_checker
-  ;; ;; See logfiles under /tmp/hdl_checker_*
-  ;; (setq lsp-vhdl-server-path (file-truename "~/.local/bin/hdl_checker"))
-  ;; (custom-set-variables
-  ;;  '(lsp-vhdl-server 'hdl-checker))
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Setup for VHDL language server: Rust VHDL-LS (vhdl_ls must be on PATH,
+;; otherwise set `lsp-vhdl-server-path').
+(setq lsp-vhdl-server 'vhdl-ls)
 
 ;; vhdl_ls (>= 0.87) sends hover/doc fragments as pseudo-VHDL such as
 ;; "port clk : in std_logic;".  That is not a legal standalone construct, so
@@ -257,10 +217,11 @@
 ;; OPTION 3: Full custom faces - Maximum visual distinction (original configuration)
 ;; Uncomment this block and comment out Option 1 if you want all custom colors
 (use-package vhdl-ts-mode
+  :defer t ;; reached through `major-mode-remap-alist' (efs-treesit.el)
   :custom-face
   (vhdl-ts-font-lock-then-face             ((t (:foreground "#4c8dc8"))))
   (vhdl-ts-font-lock-punctuation-face      ((t (:foreground "burlywood"))))
-  (vhdl-ts-font-lock-operator-face         ((t (:inherit 'vhdl-ts-font-lock-punctuation-face))))
+  (vhdl-ts-font-lock-operator-face         ((t (:inherit vhdl-ts-font-lock-punctuation-face))))
   (vhdl-ts-font-lock-parenthesis-face      ((t (:foreground "dark goldenrod"))))
   (vhdl-ts-font-lock-brackets-content-face ((t (:foreground "yellow green"))))
   (vhdl-ts-font-lock-port-connection-face  ((t (:foreground "bisque2"))))
@@ -286,7 +247,7 @@
   ;; incompatible with 'vhdl-modify-date-on-saving'.  Disable one of both.").
   (setq vhdl-ext-feature-list
         '(font-lock xref capf hierarchy navigation template
-          formatter compilation imenu which-func hideshow
+          compilation imenu which-func hideshow
           ports flycheck beautify))
   :config
   (vhdl-ext-mode-setup))
@@ -310,25 +271,25 @@
 ;; so `:defer t' is enough - opening a matching file or running a real
 ;; `fpga-*' command (e.g. `M-x fpga-altera-quartus-shell') triggers load.
 
-(with-eval-after-load 'fpga-altera
-    (setq fpga-altera-quartus-bin "/mnt/storage/opt/quartus_25.3.1.100/quartus/linux64/quartus_sh"))
-
 (use-package fpga
   :ensure t
   :defer t
-  :commands (fpga-vivado-mode fpga-quartus-mode))
+  :init
+  ;; Not on PATH, so the defcustom's `executable-find' default is nil.
+  (setq fpga-altera-quartus-bin "/mnt/storage/opt/quartus_26.3.0.114/quartus/linux64/quartus_sh"))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; SystemRDL mode for .rdl files
-(add-to-list 'load-path "~/.config/emacs-from-scratch/lisp/external")
-(require 'systemrdl-mode)
-(setq auto-mode-alist (cons '("\\.rdl$" . systemrdl-mode) auto-mode-alist))
+;; SystemRDL mode for .rdl files (lisp/external/systemrdl-mode.el)
+(add-to-list 'load-path (expand-file-name "lisp/external" user-emacs-directory))
+(autoload 'systemrdl-mode "systemrdl-mode" "Major mode for SystemRDL files." t)
+(add-to-list 'auto-mode-alist '("\\.rdl\\'" . systemrdl-mode))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; Async autoformat-on-save (decoupled from LSP to avoid cursor jump)
+;; Explicit async formatting via apheleia (never on save)
 
 (use-package apheleia
   :ensure t
+  :defer t
   :diminish apheleia-mode
   :config
   ;; verible-verilog-format for SystemVerilog (read stdin, write stdout)
@@ -336,37 +297,38 @@
         apheleia-formatters)
   (push '(verilog-mode    . verible-verilog-format) apheleia-mode-alist)
   (push '(verilog-ts-mode . verible-verilog-format) apheleia-mode-alist)
-  ;; rust_hdl provides formatting via `vhdl_lang --format <FILE>` (writes to stdout).
-  ;; NOTE: marked experimental upstream; output style may change.
-  (push '(vhdl-lang-format . ("vhdl_lang" "--format" file))
+  ;; rust_hdl provides formatting via `vhdl_lang --format <FILE>' (writes to
+  ;; stdout). `input' is a temporary copy of the buffer, so unsaved changes
+  ;; are formatted too. NOTE: marked experimental upstream.
+  (push '(vhdl-lang-format . ("vhdl_lang" "--format" input))
         apheleia-formatters)
   (push '(vhdl-mode    . vhdl-lang-format) apheleia-mode-alist)
   (push '(vhdl-ts-mode . vhdl-lang-format) apheleia-mode-alist)
   ;; NOTE: apheleia-global-mode is intentionally NOT enabled - formatting must
   ;; only happen on explicit user invocation (`SPC = =`), never on save.
+  )
 
-  (defun efs-format-buffer ()
-    "Format buffer.
+(defun efs-format-buffer ()
+  "Format buffer.
 Uses apheleia if a formatter is configured for the current major mode,
 otherwise falls back to `lsp-format-buffer'."
-    (interactive)
-    (let ((formatter (alist-get major-mode apheleia-mode-alist)))
-      (cond
-       (formatter
-        (apheleia-format-buffer (if (listp formatter) formatter (list formatter))))
-       ((bound-and-true-p lsp-mode)
-        (lsp-format-buffer))
-       (t (message "No formatter available for %s" major-mode)))))
+  (interactive)
+  (require 'apheleia)
+  (let ((formatter (alist-get major-mode apheleia-mode-alist)))
+    (cond
+     (formatter
+      (apheleia-format-buffer (if (listp formatter) formatter (list formatter))))
+     ((bound-and-true-p lsp-mode)
+      (lsp-format-buffer))
+     (t (message "No formatter available for %s" major-mode)))))
 
-  (efs-leader
-    "= =" '(efs-format-buffer :wk "format buffer (apheleia/lsp)")))
+(efs-leader
+  "= =" '(efs-format-buffer :wk "format buffer (apheleia/lsp)"))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Compilation-mode error regexes for HDL toolchains.
 ;; Lets `M-x compile' / `next-error' / `previous-error' jump to the right
 ;; line for output from Verilator, Verible-lint, GHDL, Vivado, and Quartus.
-;; verilog-ext / vhdl-ext (Step 4) ship their own variants - once those are
-;; in place this list can be slimmed to the tools they don't already cover.
 
 (with-eval-after-load 'compile
   (dolist (entry

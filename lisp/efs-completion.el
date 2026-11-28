@@ -45,7 +45,6 @@
 
 ;; Marginalia for rich annotation in minibuffers
 (use-package marginalia
-  :after general
   :custom
   (marginalia-align 'right) ;; Alight text, e.g. if file path is too long to show in the minibuffer,
                             ;; prioritize to show the right-most side with the filename
@@ -196,12 +195,15 @@
   :after orderless
   :bind
   (:map corfu-map
-        ("RET" . #'newline) ;; Prevent enter from completing candidates
+        ;; Unbind RET so it is never used to accept a candidate: in buffers it
+        ;; falls through to the normal RET command, and in the minibuffer
+        ;; (`global-corfu-minibuffer') it still submits, e.g. in `M-:'.
+        ("RET" . nil)
         ("C-n"     . corfu-next)
         ("C-p"     . corfu-previous)
-        ("C-c C-g" . #'corfu-quit)
-        ("C-c C-d" . #'corfu-info-documentation) ;; Requires the corfu-info.el extension. See below use-package.
-        ("C-c C-l" . #'corfu-info-location) ;; Requires the corfu-info.el extension. See below use-package.
+        ("C-c C-g" . corfu-quit)
+        ("C-c C-d" . corfu-info-documentation) ;; corfu-info extension
+        ("C-c C-l" . corfu-info-location)      ;; corfu-info extension
         )
   :custom
   (corfu-auto t)        ; Don't only use `corfu' when calling `completion-at-point' or `indent-for-tab-command'
@@ -210,32 +212,23 @@
   (corfu-separator ?\s) ;; Orderless field separator
   (corfu-quit-no-match t) ;; Quit if no match
   (corfu-quit-at-boundary nil) ;; Never quit at completion boundary
-
-  ;; Set this in the `corfu' use-package to be
-  ;; extra-safe that this is set when corfu-doc is loaded. I do not want
-  ;; documentation shown in both the echo area and in the `corfu-doc' popup.
-  ;; (corfu-echo-documentation nil)
   :init
   (global-corfu-mode)
-  ;; (require 'corfu-info)
   :config
-  ;; Load corfu extensions
-  (with-eval-after-load 'corfu
-    (add-to-list 'load-path "~/.config/emacs-from-scratch/elpaca/repos/corfu/extensions/")
-    ;; corfu-info: Get the corfu-info-documentation and corfu-info-location functions
-    (require 'corfu-info)
-    ;; corfu-history: Sort candidates by their history position
-    (require 'corfu-history)
-    (corfu-history-mode 1)
-    (savehist-mode 1)
-    (add-to-list 'savehist-additional-variables 'corfu-history)
-    ;; corfu-popupinfo
-    (require 'corfu-popupinfo)
-    (corfu-popupinfo-mode 1)
-    (setq corfu-popupinfo-delay '(1.0 . 0.2))
-    (setq corfu-popupinfo-max-height 30)
-    )
-)
+  ;; Extensions ship in corfu's build directory, so they are on `load-path'.
+  ;; corfu-info: corfu-info-documentation and corfu-info-location
+  (require 'corfu-info)
+  ;; corfu-history: Sort candidates by their history position.
+  ;; savehist-mode itself is enabled in efs-bootstrap.el (after no-littering).
+  (corfu-history-mode 1)
+  (add-to-list 'savehist-additional-variables 'corfu-history)
+  ;; corfu-popupinfo
+  (setq corfu-popupinfo-delay '(1.0 . 0.2)
+        corfu-popupinfo-max-height 30)
+  (corfu-popupinfo-mode 1))
+
+;; Start completion-at-point with C-SPC in insert state
+(evil-define-key 'insert global-map (kbd "C-SPC") #'completion-at-point)
 
 (use-package cape
   ;; Bind dedicated completion commands
@@ -245,7 +238,7 @@
          ("C-c o h" . cape-history)
          ("C-c o f" . cape-file)
          ("C-c o k" . cape-keyword)
-         ("C-c o s" . cape-symbol)
+         ("C-c o s" . cape-elisp-symbol)
          ("C-c o a" . cape-abbrev)
          ("C-c o l" . cape-line)
          ("C-c o w" . cape-dict)
@@ -267,7 +260,7 @@
   ;;(add-to-list 'completion-at-point-functions #'cape-rfc1345)
   ;;(add-to-list 'completion-at-point-functions #'cape-abbrev)
   ;;(add-to-list 'completion-at-point-functions #'cape-dict)
-  ;;(add-to-list 'completion-at-point-functions #'cape-symbol)
+  ;;(add-to-list 'completion-at-point-functions #'cape-elisp-symbol)
   ;;(add-to-list 'completion-at-point-functions #'cape-line)
 )
 
@@ -285,39 +278,19 @@
   :ensure t
   :defer t)
 
-;; Get file and buffer icons in minibuffer
+;; Get file and buffer icons in minibuffer. Loaded with marginalia (at
+;; startup), independent of treemacs, which is loaded lazily.
 (use-package all-the-icons-completion
   :ensure t
-  :after (vertico consult marginalia all-the-icons)
-  :hook (marginalia-mode . all-the-icons-completion-marginalia-setup)
-  :init
+  :after marginalia
+  :config
   (all-the-icons-completion-mode)
-  )
-
-
-;; (use-package helpful
-;;   :commands (helpful-callable helpful-variable helpful-command helpful-key)
-;;   :custom
-;;   (counsel-describe-function-function #'helpful-callable)
-;;   (counsel-describe-variable-function #'helpful-variable)
-;;   :bind
-;;   ([remap describe-function] . counsel-describe-function)
-;;   ([remap describe-command] . helpful-command)
-;;   ([remap describe-variable] . counsel-describe-variable)
-;;   ([remap describe-key] . helpful-key))
-
-;; (use-package helpful
-;;   :commands (helpful-callable helpful-variable helpful-command helpful-key)
-;;   :bind
-;;   ([remap describe-command] . helpful-command)
-;;   ([remap describe-key] . helpful-key))
+  ;; Follow marginalia-mode on/off.
+  (add-hook 'marginalia-mode-hook #'all-the-icons-completion-marginalia-setup))
 
 (use-package helpful
-  :commands (helpful-callable helpful-variable helpful-command helpful-key)
   :bind
-  ("C-h f" . helpful-function)
-  ([remap describe-function] . helpful-command)
-  ([remap describe-macro] . helpful-macro)
+  ([remap describe-function] . helpful-callable) ;; functions and macros
   ([remap describe-symbol] . helpful-symbol)
   ([remap describe-variable] . helpful-variable)
   ([remap describe-command] . helpful-command)

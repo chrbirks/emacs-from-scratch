@@ -66,7 +66,6 @@
                (format " in [%s]" project-name))))))
   (efs-leader
    "p c" '(compile-multi :wk "compile-multi")
-   "p P" '(projectile-commander :wk "projectile-commander")
    "p f" '(projectile-find-file :wk "find-file")
    "p m" '(projectile-command-map :wk "projectile-command-map")
    )
@@ -74,9 +73,10 @@
 
 (use-package rg
   :ensure t
+  :bind ("C-c s" . rg-menu) ;; `rg-keymap-prefix'
   :config
-  (rg-enable-menu)
-  )
+  ;; Also binds "m" in rg result buffers.
+  (rg-enable-menu))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; compile-multi: per-project run-this-command picker.
@@ -101,7 +101,8 @@
 
 (use-package envrc
   :ensure t
-  :hook (after-init . envrc-global-mode))
+  ;; Elpaca evaluates this form after `after-init-hook' has already run.
+  :hook (elpaca-after-init . envrc-global-mode))
 
 (provide 'efs-projects)
 ;;; efs-projects.el ends here
