@@ -81,6 +81,8 @@
   :ensure t
   :defer t
   :init
+  ;; Same indentation as the verilog-mode settings above (default is 4).
+  (setq verilog-ts-indent-level 2)
   ;; .v .sv .dv .pv, headers (.vh .svh ...) and assertions (.sva) go to
   ;; verilog-ts-mode when the systemverilog grammar is installed, otherwise
   ;; to plain verilog-mode.
@@ -259,6 +261,12 @@
 (use-package psl-ts-mode
   ;; :load-path "/home/cbs/github/psl-ts-mode"
   :ensure (:host github :repo "chrbirks/psl-ts-mode" :branch "develop")
+  :init
+  ;; Build the grammar (`psl-ts-mode-install-grammar') from the same branch as
+  ;; the mode in :ensure above; the default branch's grammar lags behind and
+  ;; rejects some of the mode's font-lock queries.  Change both together.
+  (setq psl-ts-mode-grammar-source
+        '("https://github.com/chrbirks/psl-ts-mode" "develop" "tree-sitter-psl/src"))
   :commands (psl-ts-mode-install-grammar)
   :hook (psl-ts-mode . flycheck-mode)
   :mode "\\.psl\\'")

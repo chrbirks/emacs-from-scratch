@@ -74,13 +74,24 @@
 (defvar efs--default-font-size 100)
 (defvar efs--default-variable-font-size 100)
 
-(set-face-attribute 'default nil :font "MesloLGS Nerd Font Mono" :height efs--default-font-size)
+(defun efs--set-face-font (face font &rest attributes)
+  "Run `set-face-attribute' on FACE with :font FONT and ATTRIBUTES.
+If FONT is not available (e.g. not installed on this machine), keep FACE as
+it is and show a warning instead of aborting init."
+  (condition-case err
+      (apply #'set-face-attribute face nil :font font attributes)
+    (error (display-warning
+            'efs-ui
+            (format "Font %S for face `%s' is not available, keeping the current font (%s)"
+                    font face (error-message-string err))))))
+
+(efs--set-face-font 'default "MesloLGS Nerd Font Mono" :height efs--default-font-size)
 
 ;; Set the fixed pitch face
-(set-face-attribute 'fixed-pitch nil :font "MesloLGS Nerd Font Mono" :height efs--default-font-size)
+(efs--set-face-font 'fixed-pitch "MesloLGS Nerd Font Mono" :height efs--default-font-size)
 
 ;; Set the variable pitch face
-(set-face-attribute 'variable-pitch nil :font "Fira Code Nerd Font" :height efs--default-variable-font-size :weight 'regular)
+(efs--set-face-font 'variable-pitch "Fira Code Nerd Font" :height efs--default-variable-font-size :weight 'regular)
 
 ;; Window configuration
 (setq switch-to-buffer-obey-display-actions t)
