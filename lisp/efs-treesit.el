@@ -89,6 +89,17 @@
 ;; Tree-sitter enhanced packages
 ;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+;; Variables of the faster treesit-fold indicators (see "Faster fringe
+;; indicators" in the :config below), at top level so they are special.
+(defvar efs-treesit-fold-fast-indicators t
+  "Non-nil: refresh treesit-fold indicators with `efs--treesit-fold-refresh'.")
+
+(defvar efs--treesit-fold-query-cache (make-hash-table :test #'equal)
+  "Fold queries by (LANGUAGE . PATTERNS): a compiled query, or `failed'.")
+
+(defvar efs--treesit-fold-clip nil
+  "(START . END) while `efs--treesit-fold-refresh' creates overlays.")
+
 ;; treesit-fold: Code folding using tree-sitter
 (use-package treesit-fold
   :ensure (:type git :host github :repo "emacs-tree-sitter/treesit-fold")
@@ -189,6 +200,134 @@ The systemverilog grammar is not pinned, so node types can come and go."
            (generate_block                . efs--treesit-fold-range-block)
            (list_of_port_declarations     . treesit-fold-range-seq)
            (list_of_port_connections      . treesit-fold-range-verilog-list))))
+
+  ;; Faster fringe indicators.  `treesit-fold-indicators-refresh' runs on
+  ;; every scroll step, window resize and edit.  As of treesit-fold cc1003b
+  ;; it recompiles the fold query each time (about 16 ms for the
+  ;; SystemVerilog rules above), captures over the whole buffer, and creates
+  ;; one overlay per line of every visible foldable node, with a loop that
+  ;; is quadratic in the node's line count (about 350 ms per scroll step in
+  ;; a 20000-line module; measured on Emacs 31.1).  The advice below keeps
+  ;; the package's logic but reuses the compiled query, captures only
+  ;; around the window, and creates indicator overlays only for lines near
+  ;; the window, in linear time.  Derived from treesit-fold cc1003b's
+  ;; `treesit-fold-indicators-refresh' and
+  ;; `treesit-fold-indicators--create-overlays': re-check both after a
+  ;; treesit-fold update.  To get the package's own code back (takes
+  ;; effect immediately): (setq efs-treesit-fold-fast-indicators nil)
+  (defun efs--treesit-fold-query (language patterns)
+    "Compiled query for PATTERNS in LANGUAGE, or nil if it does not compile.
+Both outcomes are cached, so a rule list that does not fit the grammar
+costs one hash lookup per refresh."
+    (let* ((key (cons language patterns))
+           (query (gethash key efs--treesit-fold-query-cache)))
+      (unless query
+        (setq query (condition-case nil
+                        (treesit-query-compile language patterns t)
+                      (error 'failed)))
+        (puthash key query efs--treesit-fold-query-cache))
+      (unless (eq query 'failed) query)))
+
+  (defun efs--treesit-fold-clip-end (wstart)
+    "A position at or below the real end of the selected window.
+Go twice as many lines down from WSTART as the window can show in the
+buffer's default line height (`window-screen-lines', so a reduced text
+scale is covered), not counting lines hidden by closed folds.
+`window-end' is not used: inside `window-scroll-functions' it can still
+hold the previous window end, which after a jump up the buffer would
+make the clip range span everything in between."
+    (save-excursion
+      (goto-char wstart)
+      (let ((n (* 2 (max 1 (ceiling (window-screen-lines))))))
+        (while (and (> n 0) (not (eobp)))
+          (forward-line 1)
+          (while (and (not (eobp)) (invisible-p (point)))
+            (goto-char (next-single-char-property-change (point) 'invisible)))
+          (setq n (1- n))))
+      (point)))
+
+  (defun efs--treesit-fold-refresh ()
+    "`treesit-fold-indicators-refresh' limited to the selected window."
+    (when (and (ignore-errors (treesit-buffer-root-node)) treesit-fold-indicators-mode)
+      ;; Expansion of `treesit-fold--ensure-ts'.
+      (if (not (treesit-fold-ready-p))
+          (user-error "Ignored, no tree-sitter parser in current buffer")
+        (let* ((mode-ranges (alist-get major-mode treesit-fold-range-alist))
+               (patterns (seq-mapcat (lambda (fold-range) `((,(car fold-range)) @name))
+                                     mode-ranges))
+               (node (ignore-errors (treesit-buffer-root-node)))
+               (query (and node patterns
+                           (efs--treesit-fold-query (treesit-node-language node) patterns)))
+               (wstart (window-start))
+               (wend (and query (efs--treesit-fold-clip-end wstart)))
+               ;; Widened by one position on each side: the capture
+               ;; returns nodes overlapping [BEG, END), the window filter
+               ;; also keeps nodes ending at WSTART or starting at WEND.
+               (nodes-to-fold (and query
+                                   (treesit-query-capture node query
+                                                          (max (point-min) (1- wstart))
+                                                          (min (point-max) (1+ wend)))))
+               (nodes-to-fold
+                (cl-remove-if-not (lambda (node)
+                                    (ignore-errors
+                                      (treesit-fold-indicators--within-window (cdr node) wend wstart)))
+                                  nodes-to-fold))
+               (nodes-to-fold
+                (cl-remove-if (lambda (node)
+                                (treesit-fold--non-foldable-node-p (cdr node) mode-ranges))
+                              nodes-to-fold)))
+          (when nodes-to-fold
+            (treesit-fold-indicators--remove-ovs)
+            (let ((efs--treesit-fold-clip (cons wstart wend)))
+              (mapc #'treesit-fold-indicators--create (mapcar #'cdr nodes-to-fold)))
+            (run-hooks 'treesit-fold-indicators-refresh-hook))))))
+
+  (defun efs--treesit-fold-refresh-advice (orig &rest args)
+    "Around advice for `treesit-fold-indicators-refresh' (ORIG, ARGS)."
+    (if efs-treesit-fold-fast-indicators
+        (efs--treesit-fold-refresh)
+      (apply orig args)))
+
+  (defun efs--treesit-fold-create-overlays-advice (orig beg end folded)
+    "Around advice for `treesit-fold-indicators--create-overlays'.
+While `efs--treesit-fold-clip' is set, create the overlays ORIG would
+create for BEG..END (FOLDED as in ORIG), but only on lines that start
+inside the clip range, each with the bitmap ORIG gives that line."
+    (if (not efs--treesit-fold-clip)
+        (funcall orig beg end folded)
+      (let* ((cbeg (car efs--treesit-fold-clip))
+             (cend (cdr efs--treesit-fold-clip))
+             (head-bol (save-excursion (goto-char beg) (line-beginning-position)))
+             ;; Last line ORIG visits: the one holding END, or the one
+             ;; before it when END is on the empty line at `point-max'.
+             (last-bol (save-excursion
+                         (goto-char end)
+                         (when (and (eobp) (bolp) (> (point) head-bol)) (forward-line -1))
+                         (line-beginning-position)))
+             (multi (> last-bol head-bol))
+             ov-lst)
+        (unless (= beg (point-max))
+          (save-excursion
+            (goto-char (max beg cbeg))
+            (while (and (<= (line-beginning-position) (min end cend)) (not (eobp)))
+              (let ((bol (line-beginning-position))
+                    (ov (treesit-fold-indicators--create-overlay-at-point)))
+                ;; ORIG leaves the overlay of a one-line range without a bitmap.
+                (when multi
+                  (treesit-fold-indicators--active-ov
+                   folded ov
+                   (cond ((= bol head-bol) (if folded 'treesit-fold-indicators-fr-plus
+                                             'treesit-fold-indicators-fr-minus-tail))
+                         ((= bol last-bol) (treesit-fold-indicators--get-end-fringe))
+                         (t 'treesit-fold-indicators-fr-center))))
+                (push ov ov-lst))
+              (forward-line 1))))
+        (nreverse ov-lst))))
+
+  (with-eval-after-load 'treesit-fold-indicators
+    (advice-add 'treesit-fold-indicators-refresh :around #'efs--treesit-fold-refresh-advice)
+    (advice-add 'treesit-fold-indicators--create-overlays :around
+                #'efs--treesit-fold-create-overlays-advice))
 
   ;; Debug function to check treesit-fold status
   (defun efs--debug-treesit-fold ()
